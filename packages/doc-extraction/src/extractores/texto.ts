@@ -12,12 +12,28 @@ export function extraerHipotecario(pdf: PdfLeido, nombreArchivo: string, conf: n
   const t = pdf.texto;
   ex.anioGravable = anioDe(t);
   const entidad = entidadPorTexto(t);
-  const intereses = montoTras(t, /MONTO\s+M[AÁ]XIMO\s+A\s+DEDUCIR(\s+POR\s+INTERESES)?(\s+DE\s+VIVIENDA)?:?/i) ?? montoTras(t, /INTERESES(\s+Y\s+UVR.?S)?\s+PAGADOS:?/i) ?? montoTras(t, /intereses\s+(corrientes\s+)?pagados/i);
-  const saldoRe = new RegExp(String.raw`SALDO\s+A\s+31\s+DE\s+DICIEMBRE\s+DEL\s+A[ÑN]O\s+GRAVABLE\s+${ex.anioGravable ?? "\\d{4}"}\s*:?\s*\$?\s*([\d.,]+\d)`, "i");
-  const saldo = aPesos(t.match(saldoRe)?.[1] ?? "") ?? montoTras(t, /saldo\s+(a|al)\s+31/i);
-  if (intereses != null) ex.hechos.push(hecho("intereses_vivienda", intereses, "Intereses y corrección monetaria pagados por crédito de vivienda", entidad, 0.9, "hipotecario:intereses"));
+  const intereses =
+    montoTras(t, /MONTO\s+M[AÁ]XIMO\s+A\s+DEDUCIR(\s+POR\s+INTERESES)?(\s+DE\s+VIVIENDA)?:?/i) ??
+    montoTras(t, /Total\s+valor\s+deducible\s+para\s+el\s+a\s*[ñn]\s*o\s+gravable\s+\d{4}/i) ??
+    montoTras(t, /su\s+pago\s+por\s+intereses\s+fue/i) ??
+    montoTras(t, /INTERESES(\s+Y\s+UVR.?S)?\s+PAGADOS:/i) ??
+    montoTras(t, /INTERESES(\s+Y\s+UVR.?S)?\s+PAGADOS\s*\$/i) ??
+    montoTras(t, /intereses\s+(corrientes\s+)?pagados\s*:?\s*(?=\$)/i);
+  const anioSaldo = ex.anioGravable ?? "\\d{4}";
+  const saldoRe = new RegExp(String.raw`SALDO\s+A\s+31\s+DE\s+DICIEMBRE\s+DEL\s+A[ÑN]O\s+GRAVABLE\s+${anioSaldo}\s*:?\s*\$?\s*([\d.,]+\d)`, "i");
+  const saldoVivienda = new RegExp(String.raw`Saldo\s+del\s+Cr\s*[eé]\s*dito\s+de\s+Vivienda\s+a\s+31-DIC-${anioSaldo}\s*\$?\s*([\d.,]+\d)`, "i");
+  const saldo = aPesos(t.match(saldoRe)?.[1] ?? "") ?? aPesos(t.match(saldoVivienda)?.[1] ?? "") ?? montoTras(t, /saldo\s+(a|al)\s+31/i);
+  // Datos del crédito que ayudan a estimar el costo del inmueble (no son valores de la declaración)
+  const valorInicial = montoTras(t, /Valor\s+Inicial\s+del\s+Cr\s*[eé]\s*dito(\s+de\s+Vivienda)?/i) ?? undefined;
+  const fechaInicio = t.match(/Fecha\s+de\s+(?:Inicio|desembolso)\s*:?\s*(\d{4}[/-]\d{2}[/-]\d{2}|\d{2}[/-]\d{2}[/-]\d{4})/i)?.[1];
+  const credito = valorInicial || fechaInicio ? { valorInicialCredito: valorInicial, fechaInicioCredito: fechaInicio } : undefined;
+  if (intereses != null) ex.hechos.push(hecho("intereses_vivienda", intereses, "Intereses y corrección monetaria pagados por crédito de vivienda", entidad, 0.9, "hipotecario:intereses", credito));
   else ex.advertencias.push("No se encontró el valor de intereses pagados.");
   if (saldo != null && saldo > 0) ex.hechos.push(hecho("deuda", saldo, "Saldo del crédito hipotecario a 31 de diciembre", entidad, 0.9, "hipotecario:saldo"));
+  // Certificados consolidados (p. ej. Banco de Bogotá): otras obligaciones vigentes a 31-dic
+  const otras = t.match(/deb\s*[ií]\s*a\s+al\s+Banco[\s\S]{0,400}?SALDO\s+TOTAL\s*\$?\s*([\d.,]+\d)/i);
+  const saldoOtras = otras ? aPesos(otras[1]!) : null;
+  if (saldoOtras) ex.hechos.push(hecho("deuda", saldoOtras, "Saldo de otras obligaciones (capital, intereses y gastos) a 31 de diciembre", entidad, 0.85, "hipotecario:otras"));
   ex.datos = { intereses, saldo };
   return ex;
 }
@@ -77,11 +93,14 @@ export function extraerBancario(pdf: PdfLeido, nombreArchivo: string, conf: numb
       const total = montos(cartera).reduce((a, b) => a + b, 0);
       if (total > 0) ex.hechos.push(hecho("deuda", total, "Saldo de cartera (capital, intereses y otros conceptos) a 31-dic", entidad, 0.9, "bancolombia:cartera"));
     }
-    const rend = montoTras(t, /Financieros\s+Personas\s+Naturales/i);
+    const rend = montoTras(t, /Financieros\s+Personas\s+Naturales/i) ?? montoTras(t, /Base\s+Componente\s+Inflacionario(?=\s*\$)/i);
     const incr = montoTras(t, /Ingreso\s+No\s+Constitutivo\s+de\s+Renta[^$\n]*/i);
     if (rend) ex.hechos.push(hecho("ingreso_capital", rend, "Rendimientos financieros (base componente inflacionario)", entidad, 0.8, "bancolombia:rendimientos"));
     if (incr) ex.hechos.push(hecho("componente_inflacionario", incr, "Componente inflacionario no gravado", entidad, 0.8, "bancolombia:incr"));
-    const gmf = montoTras(t, /Gravamen\s+a\s+los\s+Movimientos\s+Financieros[^$\n]*/i);
+    // Tabla "Base Gravable / Valor GMF": una fila por tipo de cuenta, el GMF es el segundo monto
+    const tablaGmf = t.match(/Valor\s+GMF\s*\n([\s\S]*?)(?:\n\s*NOTA|$)/i)?.[1];
+    const filasGmf = tablaGmf ? [...tablaGmf.matchAll(/\$\s*[\d.,]+\s+\$\s*([\d.,]+)/g)].map((m) => aPesos(m[1]!) ?? 0) : [];
+    const gmf = filasGmf.length ? filasGmf.reduce((a, b) => a + b, 0) : montoTras(t, /Gravamen\s+a\s+los\s+Movimientos\s+Financieros[^$\n]*/i);
     if (gmf) ex.hechos.push(hecho("gmf", gmf, "GMF pagado", entidad, 0.8, "bancolombia:gmf"));
     const ret = montoTras(t, /Retenci[oó]n\s+en\s+la\s+Fuente\s+(practicada|a\s+t[ií]tulo\s+de\s+renta)[^$\n]*/i);
     if (ret) ex.hechos.push(hecho("retencion", ret, "Retención en la fuente", entidad, 0.8, "bancolombia:retencion"));
@@ -100,6 +119,16 @@ export function extraerRetencion(pdf: PdfLeido, nombreArchivo: string, conf: num
   const t = pdf.texto;
   ex.anioGravable = anioDe(t);
   const entidad = entidadPorTexto(t);
+  // Certificado de retención a título de GMF (4x1000): el total retenido es el GMF pagado (50 % deducible, art. 115 ET)
+  if (/T[IÍ]TULO\s+DE\s+GMF|HECHOS\s+GENERADORES\s+DEL\s+GRAVAMEN/i.test(t)) {
+    ex.anioGravable ??= Number(t.match(/A[ÑN]O\s+GRAVABLE[\s\S]{0,120}?\b(20\d{2})\b/i)?.[1]) || undefined;
+    const total = t.match(/TOTALES\s+([\d.,]+)\s+([\d.,]+)/i);
+    const gmf = total ? aPesos(total[2]!) : null;
+    if (gmf) ex.hechos.push(hecho("gmf", gmf, "GMF retenido (certificado de retención a título de GMF)", entidad, 0.9, "retencion:gmf"));
+    else ex.advertencias.push("No se encontró el total del GMF retenido.");
+    ex.datos = { gmf };
+    return ex;
+  }
   const lineas = t.split("\n");
   let conceptos: string[] = [];
   const bases: { concepto: string; base: number; retenido: number }[] = [];

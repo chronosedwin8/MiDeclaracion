@@ -121,6 +121,69 @@ describe("API", () => {
     expect(liq3.body.liquidacion.saldoAFavorAnterior).toBe(0);
   });
 
+  it("asistente con IA: autorización, datos mínimos y sugerencias validadas", async () => {
+    const auth = { Authorization: `Bearer ${token}` };
+    const { AsistenteService } = await import("../src/asistente.service.js");
+    const asistente = app.get(AsistenteService);
+    // Cliente falso: la prueba nunca llama a la API de Claude.
+    const enviados: unknown[] = [];
+    const falso = {
+      beta: {
+        messages: {
+          parse: async (p: unknown) => {
+            enviados.push(p);
+            return {
+              stop_reason: "end_turn",
+              parsed_output: {
+                resumen: "Falta confirmar tus declaraciones anteriores.",
+                sugerencias: [
+                  { preguntaId: "declaraciones_previas", opcion: null, valor: 2.4, explicacion: "Hay dos años en el histórico.", confianza: "media", datoFaltante: null },
+                  { preguntaId: "inventada", opcion: null, valor: 1, explicacion: "x", confianza: "alta", datoFaltante: null },
+                ],
+                revisar: [],
+              },
+            };
+          },
+          create: async (p: unknown) => {
+            enviados.push(p);
+            return { stop_reason: "end_turn", content: [{ type: "text", text: "Es el 25 % el primer año." }] };
+          },
+        },
+      },
+    };
+    const previa = process.env.ANTHROPIC_API_KEY;
+    process.env.ANTHROPIC_API_KEY = "clave-de-prueba";
+    (asistente as unknown as { cliente: unknown }).cliente = falso;
+    try {
+      await http.put(`/api/casos/${casoId}/respuestas`).set(auth).send({}).expect(200);
+      expect((await http.get(`/api/casos/${casoId}/asistente`).set(auth)).body).toEqual({ disponible: true, autorizado: false });
+      expect((await http.post(`/api/casos/${casoId}/asistente/sugerencias`).set(auth)).status).toBe(400);
+
+      await http.put(`/api/casos/${casoId}/asistente/autorizacion`).set(auth).send({ autoriza: true }).expect(200);
+      // El formulario no puede cambiar la autorización (podría traer un valor viejo).
+      await http.put(`/api/casos/${casoId}/respuestas`).set(auth).send({ autorizaAsistenteIa: false }).expect(200);
+      expect((await http.get(`/api/casos/${casoId}/asistente`).set(auth)).body.autorizado).toBe(true);
+
+      const sug = await http.post(`/api/casos/${casoId}/asistente/sugerencias`).set(auth);
+      expect(sug.status).toBe(200);
+      expect(sug.body.sugerencias).toEqual([expect.objectContaining({ preguntaId: "declaraciones_previas", valor: 2 })]);
+      const contexto = JSON.stringify(enviados[0]);
+      expect(contexto).toContain("declaraciones_previas");
+      expect(contexto).not.toContain("Persona Prueba");
+      expect(contexto).not.toContain("@ejemplo.co");
+
+      const chat = await http.post(`/api/casos/${casoId}/asistente/chat`).set(auth).send({ mensajes: [{ rol: "usuario", texto: "¿Cuánto es el anticipo?" }] });
+      expect(chat.body.respuesta).toContain("25 %");
+      expect((await http.post(`/api/casos/${casoId}/asistente/chat`).set(auth).send({ mensajes: [] })).status).toBe(400);
+
+      await http.put(`/api/casos/${casoId}/asistente/autorizacion`).set(auth).send({ autoriza: false }).expect(200);
+      expect((await http.post(`/api/casos/${casoId}/asistente/chat`).set(auth).send({ mensajes: [{ rol: "usuario", texto: "hola" }] })).status).toBe(400);
+    } finally {
+      if (previa === undefined) delete process.env.ANTHROPIC_API_KEY;
+      else process.env.ANTHROPIC_API_KEY = previa;
+    }
+  });
+
   it("otro usuario no puede ver el caso", async () => {
     const sufijo = (Date.now() + 1).toString().slice(-8);
     const otro = await http.post("/api/auth/registro").send({ email: `otro${sufijo}@ejemplo.co`, password: "otra-clave-larga", nombre: "Otro", numeroDocumento: `8${sufijo}`, aceptaTratamientoDatos: true });

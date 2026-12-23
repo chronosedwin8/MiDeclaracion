@@ -47,6 +47,20 @@ pnpm --filter @mideclaracion/web dev   # Web en http://localhost:3000 (redirige 
 
 Cada usuario guarda sus declaraciones en `/historico`: las **presentadas** (PDF del 210 de MUISCA, varias a la vez o en ZIP, o digitando sus valores) y las **calculadas** por MiDeclaración (se guardan solas al liquidar). Al liquidar un año se toma automáticamente la declaración del año anterior (la presentada; si no hay, la calculada) para el anticipo y el saldo a favor anteriores, el impuesto neto (anticipo y beneficio de auditoría) y el patrimonio líquido (comparación patrimonial). El número de años declarados define el porcentaje del anticipo (art. 807 ET). Al subir la presentada de un año ya calculado se muestran las diferencias.
 
+## Preguntas y asistente con IA
+
+Lo que los documentos no resuelven se pregunta en tarjetas en lenguaje sencillo: cada una explica por qué se pregunta, propone un valor cuando los documentos lo permiten ("Usar las sugerencias de la app") y ofrece respuestas de un clic ("No tuve gastos", "Sí, unos $X"). Las ya respondidas siguen visibles para corregirlas.
+
+El **asistente con IA** (opcional) usa el modelo Claude (`claude-opus-5-5`) para sugerir la respuesta de cada pregunta pendiente, explicando en qué dato se basa o qué documento falta, y para responder preguntas puntuales sobre la declaración. Funciona así:
+
+- Solo aparece si el servidor de la API tiene credenciales: `ant auth login` (perfil en `~/.config/anthropic`) o la variable `ANTHROPIC_API_KEY`. `MIDECLARACION_IA=0` lo desactiva.
+- La persona lo autoriza **por caso** (`PUT /api/casos/:id/asistente/autorizacion`), y puede retirar la autorización. Las respuestas del formulario no la cambian.
+- Al modelo se envían los valores del caso (hechos extraídos, alertas, preguntas, respuestas y renglones), **sin** nombre, documento de identidad, correo ni nombres de archivo del contribuyente, ni nombres de dependientes.
+- Las sugerencias se validan en el servidor (solo preguntas existentes, opciones válidas y valores enteros no negativos) y la persona decide cuáles aplicar.
+- Usa los respaldos del servidor ante rechazos del modelo (`fallbacks: "default"`).
+
+Endpoints: `GET /api/casos/:id/asistente`, `PUT …/autorizacion`, `POST …/sugerencias`, `POST …/chat`.
+
 ## Pruebas con declaraciones reales
 
 El flujo completo (extracción → conciliación → motor) se contrastó con tres declaraciones reales presentadas (AG 2023, 2024 y 2025) de forma **solo local**; ningún dato real está en el repositorio. En AG 2025 coinciden todos los renglones de depuración, impuesto, retenciones y saldo a favor (diferencias de ±1.000 por redondeo). Las demás diferencias corresponden a partidas que reporta la exógena y que las declaraciones presentadas omitieron (cuentas por cobrar, saldos bancarios, rendimientos financieros, algunas deudas). El histórico reconoce las ocho declaraciones reales (AG 2018 a 2025, tres versiones del formulario) y la cadena de saldos a favor cuadra año a año.

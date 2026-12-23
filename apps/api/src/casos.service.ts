@@ -104,8 +104,15 @@ export class CasosService {
     return (r?.valor ?? {}) as Respuestas;
   }
 
-  async guardarRespuestas(usuarioId: string, casoId: string, respuestas: Respuestas) {
+  /**
+   * Guarda las respuestas del formulario. La autorización del asistente con IA no se toma del formulario (podría venir
+   * desactualizada): solo la cambia `autorizaAsistenteIa`, desde su propio endpoint.
+   */
+  async guardarRespuestas(usuarioId: string, casoId: string, respuestas: Respuestas, autorizaAsistenteIa?: boolean) {
     await this.caso(usuarioId, casoId);
+    const { autorizaAsistenteIa: _cliente, ...resto } = respuestas as Respuestas & { autorizaAsistenteIa?: unknown };
+    const autoriza = autorizaAsistenteIa ?? ((await this.respuestas(casoId)) as { autorizaAsistenteIa?: boolean }).autorizaAsistenteIa;
+    respuestas = (autoriza === undefined ? resto : { ...resto, autorizaAsistenteIa: autoriza }) as Respuestas;
     await db().respuesta.upsert({
       where: { casoId_pregunta: { casoId, pregunta: CLAVE_RESPUESTAS } },
       create: { casoId, pregunta: CLAVE_RESPUESTAS, valor: respuestas as object },
@@ -114,7 +121,8 @@ export class CasosService {
     return respuestas;
   }
 
-  async liquidar(usuarioId: string, casoId: string) {
+  /** Concilia y liquida sin guardar nada (lo usan la liquidación y el asistente). */
+  async calcular(usuarioId: string, casoId: string) {
     const caso = await this.caso(usuarioId, casoId);
     await this.procesamiento.esperar();
     const docs = await db().documento.findMany({ where: { casoId } });
@@ -124,8 +132,13 @@ export class CasosService {
     const previas = delCaso.filter((e) => e.tipo === "DECLARACION_210" && e.anioGravable && e.anioGravable < caso.anioGravable);
     await this.historico.registrarDesdeDocumentos(usuarioId, previas);
     const extracciones = [...delCaso, ...(await this.historico.paraConciliacion(usuarioId, caso.anioGravable, new Set(previas.map((e) => e.anioGravable!))))];
-    const conciliacion = construirEntrada(caso.anioGravable, extracciones, await this.respuestas(casoId));
-    const resultado = liquidar(conciliacion.entrada);
+    const respuestas = await this.respuestas(casoId);
+    const conciliacion = construirEntrada(caso.anioGravable, extracciones, respuestas);
+    return { caso, enProceso, respuestas, conciliacion, resultado: liquidar(conciliacion.entrada) };
+  }
+
+  async liquidar(usuarioId: string, casoId: string) {
+    const { caso, enProceso, conciliacion, resultado } = await this.calcular(usuarioId, casoId);
     if (!resultado.bloqueos.length)
       await this.historico.registrarCalculada(usuarioId, casoId, caso.anioGravable, resultado, Object.fromEntries(renglones210(resultado).map((r) => [r.numero, r.valor])));
     const { entrada, ...resto } = conciliacion;

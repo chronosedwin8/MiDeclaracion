@@ -158,3 +158,47 @@ describe("Exógena", () => {
     expect(res[0]!.nombreArchivo).toBe("docs.zip/exo.xlsx");
   });
 });
+
+describe("Formatos adicionales (sintéticos)", () => {
+  it("220 con números de renglón impresos", () => {
+    const it_ = (str: string, x: number, xr: number, y: number): ItemTexto => ({ str, x, xr, y, pagina: 1 });
+    const items: ItemTexto[] = [
+      it_("5. Número de Identificación Tributaria (NIT):", 89, 262, 1004), it_("900123456", 257, 308, 982),
+      it_("11. Razón Social", 84, 151, 970), it_("Retenedor", 77, 121, 963), it_("EMPRESA PRUEBA", 84, 160, 956),
+      it_("25. Número de documento de identificación", 154, 325, 941), it_("1.234.567", 324, 374, 926),
+    ];
+    const valores: Record<number, string> = { 36: "20.000.000", 42: "3.000.000", 47: "1.500.000", 52: "24.500.000", 53: "800.000", 54: "800.000", 59: "12.000.000" };
+    for (let n = 36; n <= 60; n++) items.push(it_(String(n), 568, 579, 900 - n * 10), it_(valores[n] ?? "-", 740, 795, 900 - n * 10));
+    const ex = extraer220({ items, texto: "Certificado de Ingresos y Retenciones por Rentas de Trabajo y de Pensiones\nAño gravable 2025", paginas: 1 }, "c.pdf", 1);
+    expect(ex.anioGravable).toBe(2025);
+    expect(ex.hechos[0]!.entidad).toEqual({ nit: "900123456", nombre: "EMPRESA PRUEBA" });
+    expect(ex.titular.identificacion).toBe("1234567");
+    expect(valor(ex, "ingreso_laboral")).toEqual([24_500_000]);
+    expect(valor(ex, "cesantias")).toEqual([1_500_000]);
+    expect(valor(ex, "salario_promedio_6m")).toEqual([12_000_000]);
+    expect(ex.advertencias).toEqual([]);
+  });
+
+  it("certificado de retención a título de GMF", () => {
+    const t = "CERTIFICADO DE RETENCIÓN EN LA FUENTE A\nTITULO DE GMF\nBANCO BILBAO VIZCAYA ARGENTARIA COLOMBIA S.A  860.003.020-1\nDOMICILIO PRINCIPAL AGENTE RETENEDOR  AÑO GRAVABLE\nCARRERA 1 No. 2-3 - BOGOTA D.C.  2025\nRETIROS O TRASLADOS DE CUENTAS CORRIENTES\n1,000,000.00  4,000.00\nTOTALES  1,000,000.00  4,000.00";
+    const ex = extraerRetencion(pdfTexto(t), "gmf.pdf", 1);
+    expect(ex.anioGravable).toBe(2025);
+    expect(valor(ex, "gmf")).toEqual([4_000]);
+    expect(valor(ex, "ingreso_no_laboral")).toEqual([]);
+  });
+
+  it("certificado consolidado de crédito de vivienda y otras obligaciones", () => {
+    const t = "BANCO DE BOGOTA S.A.\nA  ñ  o Gravable 2025\nSaldo del Cr  é  dito de Vivienda a 31-DIC-2025  $  0.00\nSaldo del Cr  é  dito de Vivienda a 31-DIC-2024  $  50,000,000.00\nDurante el a  ñ  o 2025, su pago por intereses fue  $  1,234,567.00\nTotal valor deducible para el a  ñ  o gravable 2025  $  1,234,567.00\nCertificado de Intereses pagados a  ñ  o 2025\ndeb  í  a al Banco de Bogot  á  a corte de 31 DE DICIEMBRE DE 2025 las obligaciones\nSALDO DE CAPITAL:  $900,000.00\nSALDO TOTAL  $950,000.00";
+    const ex = extraerHipotecario(pdfTexto(t), "h.pdf", 1);
+    expect(ex.anioGravable).toBe(2025);
+    expect(valor(ex, "intereses_vivienda")).toEqual([1_234_567]);
+    expect(valor(ex, "deuda")).toEqual([950_000]);
+  });
+
+  it("GMF y rendimientos de Bancolombia en tabla", () => {
+    const t = "Bancolombia S.A.\nAño Gravable\n20  02  2026  2025\nSaldo Cuenta Ahorros / Depósito de Bajo Monto*  $ 1,000.00\nComponente Inflacionario de los Rendimientos  Valor\nFinancieros Personas Naturales\nBase Componente Inflacionario  $ 500.00\nIngreso No Constitutivo de Renta ni Ganancia Ocasional  $ 250.00\nGravamen a los Movimientos Financieros (4X1000)  Base Gravable  Valor GMF\nEn Cuentas de Ahorros / Depósito de Bajo Monto *  $ 10,000,000.00  $ 40,000.00\nNOTA: Este certificado no incluye";
+    const ex = extraerBancario(pdfTexto(t), "b.pdf", 1);
+    expect(valor(ex, "gmf")).toEqual([40_000]);
+    expect(valor(ex, "ingreso_capital")).toEqual([500]);
+  });
+});

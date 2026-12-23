@@ -14,6 +14,8 @@ export interface Respuestas {
   perfil?: Partial<DeclaracionInput["perfil"]>;
   /** Cédula de ingresos ambiguos, por clave `categoria:nit` (p. ej. "ingreso_no_laboral:900499068"). */
   clasificacionIngresos?: Record<string, Cedula>;
+  /** Costos y gastos soportados (factura o documento soporte) por cédula. */
+  costos?: { trabajoNoLaboral?: number; capital?: number; noLaboral?: number };
   /** Dependientes confirmados por el usuario (sustituyen a los reportados en certificados). */
   dependientes?: Dependiente[];
   /** Bienes declarados por el usuario: vehículos a costo fiscal, inmuebles, saldos a favor por cobrar… */
@@ -56,6 +58,10 @@ export interface Pregunta {
   clave?: string;
   opciones?: string[];
   valorSugerido?: unknown;
+  /** Título corto en lenguaje sencillo. */
+  titulo?: string;
+  /** Explicación de por qué se pregunta y cómo responder (con pistas tomadas de los documentos). */
+  ayuda?: string;
 }
 
 export interface ResultadoConciliacion {
@@ -197,24 +203,31 @@ export function construirEntrada(anioGravable: number, extracciones: ExtraccionD
   };
   const hay = (cat: CategoriaHecho) => usadas.some((f) => f.categoria === cat);
   /** Varias categorías que van al mismo renglón: se suman por entidad y se redondea cada entidad. */
-  const totalRenglon = (cats: CategoriaHecho[]): number => {
-    if (cats.some((c) => respuestas.valores?.[c] !== undefined)) return cats.reduce((a, c) => a + total(c), 0);
+  // Aportes a salud descontados de la mesada: van a la cédula de pensiones (el pagador no paga salarios).
+  const nitsPension = new Set(usadas.filter((f) => f.categoria === "ingreso_pension").map((f) => f.entidad.nit).filter((n) => n && !usadas.some((u) => u.categoria === "ingreso_laboral" && u.entidad.nit === n)));
+  const esDePension = (f: Fuente) => f.categoria === "incr_salud" && !!f.entidad.nit && nitsPension.has(f.entidad.nit);
+  const totalRenglon = (cats: CategoriaHecho[], filtro: (f: Fuente) => boolean = () => true): number => {
+    if (cats.some((c) => respuestas.valores?.[c] !== undefined)) return cats.reduce((a, c) => a + total(c, filtro), 0);
     const grupos = new Map<string, number>();
-    for (const f of usadas) if (cats.includes(f.categoria)) grupos.set(f.entidad.nit ?? f.clave, (grupos.get(f.entidad.nit ?? f.clave) ?? 0) + f.valor);
+    for (const f of usadas) if (cats.includes(f.categoria) && filtro(f)) grupos.set(f.entidad.nit ?? f.clave, (grupos.get(f.entidad.nit ?? f.clave) ?? 0) + f.valor);
     let s = 0;
     for (const v of grupos.values()) s += redondear ? redondearDian(v) : v;
     return s;
   };
 
   // Ingresos ambiguos → cédula según respuesta
-  const cedulaDe = (f: Fuente): Cedula => respuestas.clasificacionIngresos?.[f.clave] ?? (f.categoria === "ingreso_trabajo_no_laboral" ? "trabajo_no_laboral" : "no_laboral");
+  // Sugerencia: lo recaudado por mandato (p. ej. una inmobiliaria que cobra el arriendo) es renta de capital.
+  const sugerida = (f: Fuente): Cedula => (f.categoria === "ingreso_trabajo_no_laboral" ? "trabajo_no_laboral" : /Mandato|Arrendamient/i.test(f.descripcion) ? "capital" : "no_laboral");
+  const cedulaDe = (f: Fuente): Cedula => respuestas.clasificacionIngresos?.[f.clave] ?? sugerida(f);
   for (const f of usadas) {
     if (INGRESOS_AMBIGUOS.has(f.categoria) && f.origen === "exogena" && !respuestas.clasificacionIngresos?.[f.clave] && !preguntas.some((p) => p.clave === f.clave))
       preguntas.push({
         id: `clasif:${f.clave}`,
         clave: f.clave,
         tipo: "clasificacion",
-        texto: `La exógena reporta un ingreso de ${fmt(f.valor)} pagado por ${f.entidad.nombre ?? f.entidad.nit} ("${f.descripcion.split(" — ")[0]}"). ¿De qué tipo es?`,
+        titulo: `¿Por qué te pagó ${f.entidad.nombre ?? f.entidad.nit}?`,
+        texto: `La DIAN tiene reportado que ${f.entidad.nombre ?? f.entidad.nit} te pagó ${fmt(f.valor)} en el año ("${f.descripcion.split(" — ")[0]}"). ¿A qué corresponde?`,
+        ayuda: "Cada tipo de ingreso se declara en un lugar distinto y tiene beneficios distintos. Si fue por un trabajo o servicio que hiciste sin contrato laboral, son honorarios. Si es el arriendo de un inmueble (aunque lo cobre una inmobiliaria), es renta de capital.",
         opciones: ["trabajo", "trabajo_no_laboral", "capital", "no_laboral", "ignorar"],
         valorSugerido: cedulaDe(f),
       });
@@ -224,16 +237,43 @@ export function construirEntrada(anioGravable: number, extracciones: ExtraccionD
 
   const ingresoLaboral = total("ingreso_laboral") + (sinValoresAmbiguos ? ambiguos("trabajo") : 0);
   const cesantias = total("cesantias");
-  const promedio = Math.max(0, ...usadas.filter((f) => f.categoria === "salario_promedio_6m").map((f) => f.valor), respuestas.valores?.salario_promedio_6m ?? 0);
-  if (cesantias > 0 && promedio === 0) preguntas.push({ id: "salario_promedio", tipo: "valor", texto: "¿Cuál fue tu salario mensual promedio de los últimos seis meses? Se necesita para la exención de cesantías (art. 206 num. 4)." });
+  let promedio = Math.max(0, ...usadas.filter((f) => f.categoria === "salario_promedio_6m").map((f) => f.valor));
+  // Algunos empleadores reportan la suma de los seis meses en lugar del promedio mensual: un "promedio" que
+  // multiplicado por 6 supera el ingreso laboral del año no es posible.
+  if (promedio > 0 && respuestas.valores?.salario_promedio_6m === undefined && ingresoLaboral > 0 && promedio * 6 > ingresoLaboral * 1.2) {
+    const corregido = Math.round(promedio / 6);
+    alertas.push({ codigo: "PROMEDIO_SALARIO", severidad: "advertencia", mensaje: `El "ingreso laboral promedio de los últimos seis meses" reportado (${fmt(promedio)}) no es posible con ingresos laborales de ${fmt(ingresoLaboral)} en el año: parece la suma de los seis meses. Se usa ${fmt(corregido)} mensual para la exención de cesantías; corrígelo si no es así.` });
+    preguntas.push({ id: "salario_promedio", tipo: "valor", titulo: "Tu salario promedio de los últimos 6 meses", texto: `Tu empleador reportó ${fmt(promedio)} como promedio mensual, pero parece la suma de los seis meses. ¿Tu salario mensual promedio fue de unos ${fmt(corregido)}?`, ayuda: "Define cuánto de tus cesantías queda exento: si tu salario promedio fue menor a 350 UVT al mes, quedan exentas por completo (art. 206 num. 4 ET).", valorSugerido: corregido });
+    promedio = corregido;
+  }
+  if (respuestas.valores?.salario_promedio_6m !== undefined) promedio = respuestas.valores.salario_promedio_6m;
+  if (cesantias > 0 && promedio === 0) preguntas.push({ id: "salario_promedio", tipo: "valor", titulo: "Tu salario promedio de los últimos 6 meses", texto: "¿Cuál fue tu salario mensual promedio de los últimos seis meses?", ayuda: "Define cuánto de tus cesantías queda exento (art. 206 num. 4 ET). Lo encuentras en el certificado de ingresos (220), renglón 59, o en tus colillas de pago." });
 
   // 5. Patrimonio
   const activos: Activo[] = [];
   const tipoActivo: Partial<Record<CategoriaHecho, Activo["tipo"]>> = { activo_cuenta: "cuenta_bancaria", activo_inversion: "inversion", activo_cesantias: "inversion", activo_vehiculo: "vehiculo", activo_inmueble: "inmueble", activo_cuenta_por_cobrar: "cuenta_por_cobrar", activo_otro: "otro" };
   const deudas: Deuda[] = [];
   const porEntidad = new Map<string, { cat: CategoriaHecho; valor: number; nombre: string; docs: Set<string> }>();
+  const tieneInmueble = (respuestas.activos ?? []).some((a) => a.tipo === "inmueble");
   for (const f of usadas) {
     if (!(f.categoria in tipoActivo) && f.categoria !== "deuda") continue;
+    if (f.categoria === "activo_inmueble" && f.origen === "exogena") {
+      // El avalúo catastral es solo un mínimo: el valor patrimonial es el mayor entre costo fiscal y avalúo (art. 277 ET).
+      if (tieneInmueble) {
+        descartadas.push({ ...f, motivo: "Sustituido por el inmueble que indicaste (costo fiscal)." });
+        continue;
+      }
+      const credito = usadas.find((u) => u.categoria === "intereses_vivienda" && u.extra?.valorInicialCredito);
+      const pista = credito ? ` Pista: tu crédito de vivienda con ${credito.entidad.nombre} empezó${credito.extra?.fechaInicioCredito ? ` el ${credito.extra.fechaInicioCredito}` : ""} por ${fmt(Number(credito.extra?.valorInicialCredito))}; el precio de compra suele ser mayor que el crédito (crédito + cuota inicial).` : "";
+      preguntas.push({
+        id: `inmueble:${f.clave}`,
+        tipo: "valor",
+        titulo: `Tu inmueble (${(f.entidad.nombre ?? "").replace(/^MUNICIPIO\s+DE\s+/i, "") || "inmueble"})`,
+        texto: `¿Cuánto pagaste por el inmueble (valor de la escritura) y cuánto has invertido en mejoras? La DIAN solo conoce su avalúo catastral: ${fmt(f.valor)}.`,
+        ayuda: `Se declara el mayor entre lo que te costó (compra + mejoras, arts. 69-73 ET) y el avalúo catastral (art. 277). Si lo compraste con otra persona, indica tu porcentaje.${pista}`,
+        valorSugerido: f.valor,
+      });
+    }
     const e = porEntidad.get(f.clave) ?? { cat: f.categoria, valor: 0, nombre: f.entidad.nombre ?? f.entidad.nit ?? "", docs: new Set<string>() };
     e.valor += f.valor;
     e.docs.add(f.documento);
@@ -251,7 +291,6 @@ export function construirEntrada(anioGravable: number, extracciones: ExtraccionD
   for (const f of usadas.filter((u) => u.categoria === "avaluo_vehiculo"))
     if (!tieneVehiculo && !preguntas.some((p) => p.id === "vehiculo"))
       preguntas.push({ id: "vehiculo", tipo: "valor", texto: `Hay un vehículo con avalúo de ${fmt(f.valor)}. Su valor patrimonial es el costo fiscal (precio de compra más reajustes, art. 267 y 70 ET), no el avalúo. ¿Cuál es su costo fiscal?`, valorSugerido: f.valor });
-  const tieneInmueble = (respuestas.activos ?? []).some((a) => a.tipo === "inmueble");
   for (const f of usadas.filter((u) => u.categoria === "adquisicion_inmueble"))
     if (!tieneInmueble)
       preguntas.push({ id: `inmueble:${f.clave}`, tipo: "valor", texto: `La notaría reporta una adquisición por ${fmt(f.valor)}. Indica el costo fiscal, el avalúo catastral y tu porcentaje de propiedad del inmueble.`, valorSugerido: f.valor });
@@ -274,7 +313,7 @@ export function construirEntrada(anioGravable: number, extracciones: ExtraccionD
   if (respuestas.perfil?.declaracionesPrevias === undefined && declaracionesPreviasDetectadas > 0)
     alertas.push({ codigo: "DECLARACIONES_PREVIAS", severidad: "info", mensaje: `Se toman ${declaracionesPreviasDetectadas} declaraciones previas (años ${[...aniosDeclarados].sort().join(", ")}) para el porcentaje del anticipo. Corrígelo si presentaste otras.` });
   if (respuestas.perfil?.declaracionesPrevias === undefined && declaracionesPreviasDetectadas === 0)
-    preguntas.push({ id: "declaraciones_previas", tipo: "valor", texto: "¿Cuántas declaraciones de renta has presentado antes de esta? Define el porcentaje del anticipo (art. 807 ET).", valorSugerido: declaracionesPreviasDetectadas });
+    preguntas.push({ id: "declaraciones_previas", tipo: "valor", titulo: "Tus declaraciones anteriores", texto: "¿Cuántas declaraciones de renta presentaste antes de esta?", ayuda: "Define el anticipo para el año siguiente: 25 % si es tu primera declaración, 50 % la segunda y 75 % desde la tercera (art. 807 ET). Si las subes al histórico, se cuentan solas." });
 
   // 8. Retenciones
   const retenciones: Record<string, number> = {};
@@ -291,6 +330,26 @@ export function construirEntrada(anioGravable: number, extracciones: ExtraccionD
     if (f.origen === "exogena" && ["ingreso_laboral", "ingreso_pension", "retencion", "intereses_vivienda", "ingreso_capital"].includes(f.categoria) && f.entidad.nit !== DIAN && !usadas.some((u) => u.origen === "documento" && u.entidad.nit === f.entidad.nit))
       alertas.push({ codigo: "SIN_SOPORTE", severidad: "info", mensaje: `Se usa la exógena para ${f.categoria} de ${f.entidad.nombre} (${fmt(f.valor)}). Conserva el certificado del informante como soporte.` });
 
+  const ingresosTnl = sinValoresAmbiguos ? ambiguos("trabajo_no_laboral") : total("ingreso_trabajo_no_laboral");
+  const ingresosCapital = total("ingreso_capital") + (sinValoresAmbiguos ? ambiguos("capital") : 0);
+  const ingresosNl = sinValoresAmbiguos ? ambiguos("no_laboral") : total("ingreso_no_laboral");
+  const conCostos: [string, number, keyof NonNullable<Respuestas["costos"]>][] = [["rentas de trabajo no laborales (honorarios, servicios)", ingresosTnl, "trabajoNoLaboral"], ["rentas de capital (arriendos, intereses)", ingresosCapital, "capital"], ["rentas no laborales", ingresosNl, "noLaboral"]];
+  for (const [nombre, ingreso, clave] of conCostos)
+    if (ingreso >= 1_000_000 && respuestas.costos?.[clave] === undefined)
+      preguntas.push({
+        id: `costos:${clave}`,
+        tipo: "valor",
+        titulo: clave === "capital" ? "Gastos de tus arriendos" : clave === "trabajoNoLaboral" ? "Gastos para prestar tus servicios" : "Gastos de tus otros ingresos",
+        texto: `Tienes ${nombre} por ${fmt(ingreso)}. ¿Pagaste gastos para obtenerlos?`,
+        ayuda:
+          clave === "capital"
+            ? "Suma lo que pagaste por el inmueble arrendado y tenga factura o documento: administración, impuesto predial, comisión de la inmobiliaria, reparaciones y seguros. Si no pagaste nada, responde 0."
+            : clave === "trabajoNoLaboral"
+              ? "Solo gastos necesarios para prestar el servicio y con factura electrónica (materiales, transporte facturado, arriendo de oficina…). Si no tuviste, responde 0: la app aplica entonces el 25 % exento, y si tienes gastos elige automáticamente lo que más te convenga."
+              : "Costos de lo que vendiste o gastos necesarios para obtener ese ingreso, con factura. Si no tuviste, responde 0.",
+        // Sin valor sugerido: solo la persona sabe qué gastos pagó, así que no se responde con "Usar las sugerencias".
+      });
+
   const entrada: DeclaracionInput = {
     anioGravable,
     perfil: { residente: true, declaracionesPrevias: declaracionesPreviasDetectadas, ...respuestas.perfil },
@@ -298,15 +357,15 @@ export function construirEntrada(anioGravable: number, extracciones: ExtraccionD
     trabajo: {
       ingresosBrutos: ingresoLaboral,
       // Salud y pensión van al mismo renglón (33): se redondea la suma por entidad.
-      aportesObligatoriosSalud: totalRenglon(["incr_salud", "incr_pension"]) - total("incr_pension"),
+      aportesObligatoriosSalud: totalRenglon(["incr_salud", "incr_pension"], (f) => !esDePension(f)) - total("incr_pension"),
       aportesObligatoriosPension: total("incr_pension"),
       aportesVoluntariosRais: total("incr_voluntario_rais"),
       otrosIncr: total("incr_otros"),
       cesantias: cesantias > 0 ? { valor: cesantias, salarioMensualPromedio6Meses: promedio } : undefined,
     },
-    trabajoNoLaboral: { ingresosBrutos: sinValoresAmbiguos ? ambiguos("trabajo_no_laboral") : total("ingreso_trabajo_no_laboral") },
-    capital: { ingresosBrutos: total("ingreso_capital") + (sinValoresAmbiguos ? ambiguos("capital") : 0), componenteInflacionario: total("componente_inflacionario") },
-    noLaboral: { ingresosBrutos: sinValoresAmbiguos ? ambiguos("no_laboral") : total("ingreso_no_laboral") },
+    trabajoNoLaboral: { ingresosBrutos: ingresosTnl, costosGastos: respuestas.costos?.trabajoNoLaboral },
+    capital: { ingresosBrutos: ingresosCapital, componenteInflacionario: total("componente_inflacionario"), costosGastos: respuestas.costos?.capital },
+    noLaboral: { ingresosBrutos: ingresosNl, costosGastos: respuestas.costos?.noLaboral },
     aportesAfcFpv: total("afc_fpv"),
     deducciones: {
       interesesVivienda: total("intereses_vivienda"),
@@ -316,7 +375,7 @@ export function construirEntrada(anioGravable: number, extracciones: ExtraccionD
       comprasFacturaElectronica: total("compras_factura_electronica"),
       dependientes,
     },
-    pensiones: { ingresosNacionales: total("ingreso_pension") },
+    pensiones: { ingresosNacionales: total("ingreso_pension"), aportesSalud: totalRenglon(["incr_salud"], esDePension) || undefined },
     dividendos: { nacionalesNoGravados: total("dividendo_no_gravado"), nacionalesGravados: total("dividendo_gravado") },
     retenciones,
     anterior: {

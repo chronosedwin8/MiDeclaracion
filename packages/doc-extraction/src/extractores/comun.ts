@@ -38,6 +38,6 @@ export function entidadPorTexto(texto: string): Entidad {
 }
 
 export function anioDe(texto: string): number | undefined {
-  const m = texto.match(/A[ÑN]O\s+GRAVABLE[:\s]*(\d{4})/i) ?? texto.match(/Periodo\s+gravable\s+(\d{4})/i);
+  const m = texto.match(/A\s*[ÑN]\s*O\s+GRAVABLE[:\s]*(\d{4})/i) ?? texto.match(/Periodo\s+gravable\s+(\d{4})/i);
   return m ? Number(m[1]) : undefined;
 }

@@ -31,6 +31,7 @@ const REGLAS: Regla[] = [
   [/Cuentas\s+por\s+pagar|Saldo\s+(de\s+)?(los\s+)?pasivos|Deudas/i, "deuda"],
   [/Cuentas\s+por\s+cobrar/i, "activo_cuenta_por_cobrar"],
   [/Valor\s+aval[uú]o\s+veh[ií]culo/i, "avaluo_vehiculo"],
+  [/Valor\s+aval[uú]o\s+catastral/i, "activo_inmueble"],
   [/Adquisici[oó]n\s+de\s+bienes\s+o\s+derechos\s+reportados\s+en\s+Notar[ií]as/i, "adquisicion_inmueble"],
   [/Intereses?\s+(pagados\s+)?(por\s+)?pr[eé]stamos?\s+(de\s+)?vivienda|leasing\s+habitacional/i, "intereses_vivienda"],
   [/medicina\s+prepagada|planes\s+complementarios|seguros\s+de\s+salud/i, "medicina_prepagada"],

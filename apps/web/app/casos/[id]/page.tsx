@@ -3,11 +3,11 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, descargar, pesos, sesion } from "../../../lib/api";
+import { PasoPreguntas, type Pregunta } from "./preguntas";
 
 interface Hecho { categoria: string; valor: number; descripcion: string; entidad: { nit?: string; nombre?: string } }
 interface Extraccion { nombreArchivo: string; tipo: string; anioGravable?: number; hechos: Hecho[]; advertencias: string[] }
 interface Documento { id: string; nombreArchivo: string; estado: string; tipo?: string; error?: string; passwordRequerida: boolean; extracciones: Extraccion[] }
-interface Pregunta { id: string; texto: string; tipo: string; clave?: string; opciones?: string[]; valorSugerido?: unknown }
 interface Fuente { clave: string; categoria: string; valor: number; origen: string; documento: string; entidad: { nombre?: string; nit?: string } }
 interface Mensaje { codigo: string; severidad: string; mensaje: string }
 interface Resultado {
@@ -27,6 +27,9 @@ interface Respuestas {
   excluir?: string[];
   valores?: Record<string, number>;
   saldoFavorSolicitado?: boolean;
+  costos?: { trabajoNoLaboral?: number; capital?: number; noLaboral?: number };
+  costosDetalle?: Record<string, Record<string, number>>;
+  inmuebleDetalle?: { compra?: number; mejoras?: number };
 }
 
 const TIPOS_DOC: Record<string, string> = {
@@ -34,8 +37,7 @@ const TIPOS_DOC: Record<string, string> = {
   CERTIFICADO_CESANTIAS: "Fondo de cesantías", CERTIFICADO_BANCARIO: "Certificado bancario", CERTIFICADO_RETENCION: "Certificado de retención", AVALUO_VEHICULO: "Avalúo de vehículo", RUT: "RUT", RESUMEN_TERCERO: "Resumen de otra herramienta", ZIP: "Archivo ZIP", OTRO: "No reconocido",
 };
 const TIPOS_DEP: [TipoDep, string][] = [["hijo_menor_18", "Hijo menor de 18 años"], ["hijo_18_23_estudiante", "Hijo de 18 a 23 años que estudia"], ["hijo_discapacidad", "Hijo con discapacidad"], ["conyuge_dependiente", "Cónyuge o compañero dependiente"], ["padre_hermano_dependiente", "Padre, madre o hermano dependiente"]];
-const CEDULAS: Record<string, string> = { trabajo: "Rentas de trabajo (salario, servicios personales)", trabajo_no_laboral: "Honorarios o servicios como independiente", capital: "Rentas de capital (intereses, arriendos)", no_laboral: "Rentas no laborales (ventas, otros)", ignorar: "No es un ingreso mío / no incluir" };
-const VALORES: [string, string][] = [["gmf", "GMF (4×1000) pagado en el año"], ["medicina_prepagada", "Medicina prepagada / pólizas de salud"], ["intereses_icetex", "Intereses de crédito ICETEX"], ["afc_fpv", "Aportes voluntarios AFC / pensiones voluntarias"]];
+const VALORES: [string, string][] = [["salario_promedio_6m", "Salario mensual promedio de los últimos 6 meses (exención de cesantías)"], ["gmf", "GMF (4×1000) pagado en el año"], ["medicina_prepagada", "Medicina prepagada / pólizas de salud"], ["intereses_icetex", "Intereses de crédito ICETEX"], ["afc_fpv", "Aportes voluntarios AFC / pensiones voluntarias"]];
 
 export default function CasoPage() {
   const { id } = useParams<{ id: string }>();
@@ -96,12 +98,6 @@ export default function CasoPage() {
   }
 
   const actualizar = (cambio: Partial<Respuestas>) => setResp((r) => ({ ...r, ...cambio }));
-  const vehiculo = resp.activos?.find((a) => a.tipo === "vehiculo");
-  const inmueble = resp.activos?.find((a) => a.tipo === "inmueble");
-  const fijarActivo = (tipo: string, datos: Partial<NonNullable<Respuestas["activos"]>[number]> | null) => {
-    const otros = (resp.activos ?? []).filter((a) => a.tipo !== tipo);
-    actualizar({ activos: datos ? [...otros, { tipo, descripcion: tipo === "vehiculo" ? "Vehículo" : "Inmueble", ...(resp.activos ?? []).find((a) => a.tipo === tipo), ...datos }] : otros });
-  };
   const preguntas = res?.conciliacion.preguntas ?? [];
   const hay = (prefijo: string) => preguntas.some((p) => p.id.startsWith(prefijo));
 
@@ -147,66 +143,37 @@ export default function CasoPage() {
 
       {paso === "preguntas" && (
         <section className="tarjeta">
-          <h2>Completa tu información</h2>
-          <label>¿Cuántas declaraciones de renta has presentado antes de esta?</label>
-          <input type="number" min={0} value={resp.perfil?.declaracionesPrevias ?? (preguntas.find((p) => p.id === "declaraciones_previas")?.valorSugerido as number) ?? ""} onChange={(e) => actualizar({ perfil: { ...resp.perfil, declaracionesPrevias: Number(e.target.value) } })} />
+          <PasoPreguntas
+            casoId={id}
+            preguntas={preguntas}
+            usadas={res?.conciliacion.usadas ?? []}
+            resp={resp}
+            actualizar={actualizar}
+            hijos={
+              <>
+                <h3 style={{ marginTop: 20 }}>Dependientes económicos</h3>
+                {preguntas.filter((p) => p.id === "dependientes").map((p) => <p key={p.id} className="nota">{p.texto}</p>)}
+                {(resp.dependientes ?? []).map((d, i) => (
+                  <div className="fila" key={i}>
+                    <div><label>Nombre</label><input value={d.id} onChange={(e) => { const l = [...(resp.dependientes ?? [])]; l[i] = { ...d, id: e.target.value }; actualizar({ dependientes: l }); }} /></div>
+                    <div><label>Tipo</label><select value={d.tipo} onChange={(e) => { const l = [...(resp.dependientes ?? [])]; l[i] = { ...d, tipo: e.target.value as TipoDep }; actualizar({ dependientes: l }); }}>{TIPOS_DEP.map(([v, t]) => <option key={v} value={v}>{t}</option>)}</select></div>
+                    <div><label><input type="checkbox" checked={d.cumpleRequisitos} onChange={(e) => { const l = [...(resp.dependientes ?? [])]; l[i] = { ...d, cumpleRequisitos: e.target.checked }; actualizar({ dependientes: l }); }} />Depende de mí económicamente y nadie más lo incluye en su declaración</label></div>
+                    <div><button className="secundario" onClick={() => actualizar({ dependientes: (resp.dependientes ?? []).filter((_, j) => j !== i) })}>Quitar</button></div>
+                  </div>
+                ))}
+                <button className="secundario" onClick={() => actualizar({ dependientes: [...(resp.dependientes ?? []), { id: "", tipo: "hijo_menor_18", cumpleRequisitos: true }] })}>Agregar dependiente</button>
 
-          <h2 style={{ marginTop: 20 }}>Dependientes económicos</h2>
-          {preguntas.filter((p) => p.id === "dependientes").map((p) => <p key={p.id} className="nota">{p.texto}</p>)}
-          {(resp.dependientes ?? []).map((d, i) => (
-            <div className="fila" key={i}>
-              <div><label>Nombre</label><input value={d.id} onChange={(e) => { const l = [...(resp.dependientes ?? [])]; l[i] = { ...d, id: e.target.value }; actualizar({ dependientes: l }); }} /></div>
-              <div><label>Tipo</label><select value={d.tipo} onChange={(e) => { const l = [...(resp.dependientes ?? [])]; l[i] = { ...d, tipo: e.target.value as TipoDep }; actualizar({ dependientes: l }); }}>{TIPOS_DEP.map(([v, t]) => <option key={v} value={v}>{t}</option>)}</select></div>
-              <div><label><input type="checkbox" checked={d.cumpleRequisitos} onChange={(e) => { const l = [...(resp.dependientes ?? [])]; l[i] = { ...d, cumpleRequisitos: e.target.checked }; actualizar({ dependientes: l }); }} />Cumple requisitos (art. 387 ET) y nadie más lo reclama</label></div>
-              <div><button className="secundario" onClick={() => actualizar({ dependientes: (resp.dependientes ?? []).filter((_, j) => j !== i) })}>Quitar</button></div>
-            </div>
-          ))}
-          <button className="secundario" onClick={() => actualizar({ dependientes: [...(resp.dependientes ?? []), { id: "", tipo: "hijo_menor_18", cumpleRequisitos: true }] })}>Agregar dependiente</button>
-
-          {preguntas.filter((p) => p.tipo === "clasificacion" && p.clave).map((p) => (
-            <div key={p.id}>
-              <label>{p.texto}</label>
-              <select value={resp.clasificacionIngresos?.[p.clave!] ?? String(p.valorSugerido ?? "")} onChange={(e) => actualizar({ clasificacionIngresos: { ...resp.clasificacionIngresos, [p.clave!]: e.target.value } })}>
-                {(p.opciones ?? []).map((o) => <option key={o} value={o}>{CEDULAS[o] ?? o}</option>)}
-              </select>
-            </div>
-          ))}
-
-          {(hay("vehiculo") || vehiculo) && (
-            <>
-              <h2 style={{ marginTop: 20 }}>Vehículo</h2>
-              <p className="nota">{preguntas.find((p) => p.id === "vehiculo")?.texto ?? "Valor patrimonial del vehículo: costo fiscal."}</p>
-              <input type="number" min={0} placeholder="Costo fiscal" value={vehiculo?.valorFiscal ?? ""} onChange={(e) => fijarActivo("vehiculo", e.target.value ? { valorFiscal: Number(e.target.value) } : null)} />
-            </>
-          )}
-          {(hay("inmueble") || inmueble) && (
-            <>
-              <h2 style={{ marginTop: 20 }}>Inmueble</h2>
-              <p className="nota">{preguntas.find((p) => p.id.startsWith("inmueble"))?.texto}</p>
-              <div className="fila">
-                <div><label>Costo fiscal</label><input type="number" min={0} value={inmueble?.costoFiscal ?? ""} onChange={(e) => fijarActivo("inmueble", { costoFiscal: Number(e.target.value) })} /></div>
-                <div><label>Avalúo catastral</label><input type="number" min={0} value={inmueble?.avaluoCatastral ?? ""} onChange={(e) => fijarActivo("inmueble", { avaluoCatastral: Number(e.target.value) })} /></div>
-                <div><label>% de propiedad</label><input type="number" min={1} max={100} value={(inmueble?.participacionPb ?? 10000) / 100} onChange={(e) => fijarActivo("inmueble", { participacionPb: Math.round(Number(e.target.value) * 100) })} /></div>
-              </div>
-            </>
-          )}
-          {hay("saldo_favor") || resp.saldoFavorSolicitado !== undefined ? (
-            <label style={{ color: "var(--texto)", marginTop: 16 }}><input type="checkbox" checked={!!resp.saldoFavorSolicitado} onChange={(e) => actualizar({ saldoFavorSolicitado: e.target.checked })} />Ya solicité la devolución o compensación del saldo a favor del año anterior</label>
-          ) : null}
-
-          <h2 style={{ marginTop: 20 }}>Otros valores (si no están en tus documentos)</h2>
-          <div className="fila">
-            {VALORES.map(([k, t]) => (
-              <div key={k}><label>{t}</label><input type="number" min={0} value={resp.valores?.[k] ?? ""} onChange={(e) => { const v = { ...resp.valores }; if (e.target.value === "") delete v[k]; else v[k] = Number(e.target.value); actualizar({ valores: v }); }} /></div>
-            ))}
-          </div>
-
-          {preguntas.filter((p) => p.tipo === "documento" || (p.tipo === "clasificacion" && !p.clave)).length > 0 && (
-            <>
-              <h2 style={{ marginTop: 20 }}>Pendientes</h2>
-              {preguntas.filter((p) => p.tipo === "documento" || (p.tipo === "clasificacion" && !p.clave)).map((p) => <div key={p.id} className="alerta">{p.texto}</div>)}
-            </>
-          )}
+                <details style={{ marginTop: 20 }}>
+                  <summary><strong>Otros valores que no están en tus documentos</strong> <span className="nota">(opcional)</span></summary>
+                  <div className="fila">
+                    {VALORES.filter(([k]) => k !== "salario_promedio_6m" || !hay("salario_promedio")).map(([k, t]) => (
+                      <div key={k}><label>{t}</label><input type="number" min={0} value={resp.valores?.[k] ?? ""} onChange={(e) => { const v = { ...resp.valores }; if (e.target.value === "") delete v[k]; else v[k] = Number(e.target.value); actualizar({ valores: v }); }} /></div>
+                    ))}
+                  </div>
+                </details>
+              </>
+            }
+          />
 
           <h2 style={{ marginTop: 20 }}>Información usada</h2>
           <p className="nota">Desmarca lo que no te corresponda (por ejemplo, un producto que no es tuyo).</p>

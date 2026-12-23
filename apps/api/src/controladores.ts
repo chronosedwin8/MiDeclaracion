@@ -11,6 +11,7 @@ import { Auditoria } from "./auditoria.js";
 import { CasosService } from "./casos.service.js";
 import { Almacenamiento } from "./almacenamiento.js";
 import { CAMPOS_VALORES, HistoricoService } from "./historico.service.js";
+import { AsistenteService } from "./asistente.service.js";
 
 const VERSION_AUTORIZACION = "2027-01";
 
@@ -233,5 +234,37 @@ export class HistoricoController {
     res.setHeader("Content-Type", mime);
     res.setHeader("Content-Disposition", `attachment; filename*=UTF-8''${encodeURIComponent(nombre)}`);
     res.send(Buffer.from(datos));
+  }
+}
+
+const Autorizacion = z.object({ autoriza: z.boolean() });
+const Chat = z.object({ mensajes: z.array(z.object({ rol: z.enum(["usuario", "asistente"]), texto: z.string().min(1).max(2000) })).min(1).max(20) });
+
+/** Asistente con IA (opcional): requiere credenciales de la API de Claude y la autorización de la persona por caso. */
+@Controller("casos/:id/asistente")
+@UseGuards(AuthGuard)
+export class AsistenteController {
+  constructor(@Inject(AsistenteService) private readonly asistente: AsistenteService) {}
+
+  @Get()
+  estado(@UsuarioId() u: string, @Param("id", ParseUUIDPipe) id: string) {
+    return this.asistente.estado(u, id);
+  }
+
+  @Put("autorizacion")
+  autorizar(@UsuarioId() u: string, @Param("id", ParseUUIDPipe) id: string, @Body() body: unknown) {
+    return this.asistente.autorizar(u, id, validar(Autorizacion, body).autoriza);
+  }
+
+  @Post("sugerencias")
+  @HttpCode(200)
+  sugerir(@UsuarioId() u: string, @Param("id", ParseUUIDPipe) id: string) {
+    return this.asistente.sugerir(u, id);
+  }
+
+  @Post("chat")
+  @HttpCode(200)
+  conversar(@UsuarioId() u: string, @Param("id", ParseUUIDPipe) id: string, @Body() body: unknown) {
+    return this.asistente.conversar(u, id, validar(Chat, body).mensajes);
   }
 }

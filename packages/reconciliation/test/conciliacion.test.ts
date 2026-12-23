@@ -78,3 +78,37 @@ describe("construirEntrada", () => {
     expect(construirEntrada(2026, [viejo]).alertas[0]?.codigo).toBe("OTRO_ANIO");
   });
 });
+
+describe("Casos especiales (sintéticos)", () => {
+  const FONDO = { nit: "900111222", nombre: "ASEGURADORA PENSIONES" };
+  const exo = doc("exo.xlsx", "EXOGENA", [
+    h("ingreso_laboral", 36_000_000, EMP), h("cesantias", 3_000_000, EMP), h("salario_promedio_6m", 18_000_000, EMP),
+    h("incr_salud", 1_500_000, EMP), h("ingreso_pension", 20_000_000, FONDO), h("incr_salud", 700_000, FONDO),
+    h("ingreso_no_laboral", 2_500_000, { nit: "900333444", nombre: "INMOBILIARIA" }),
+    h("activo_inmueble", 50_000_000, { nit: "800094386", nombre: "MUNICIPIO" }),
+  ], 2025);
+  exo.hechos[6]!.descripcion = "Ingresos brutos Mandato (Concepto: 4040) — INMOBILIARIA";
+  const r = construirEntrada(2025, [exo]);
+
+  it("la salud descontada de la pensión va a la cédula de pensiones", () => {
+    expect(r.entrada.trabajo?.aportesObligatoriosSalud).toBe(1_500_000);
+    expect(r.entrada.pensiones?.aportesSalud).toBe(700_000);
+  });
+  it("un promedio salarial imposible se toma como suma de seis meses", () => {
+    expect(r.entrada.trabajo?.cesantias?.salarioMensualPromedio6Meses).toBe(3_000_000);
+    expect(r.alertas.some((a) => a.codigo === "PROMEDIO_SALARIO")).toBe(true);
+  });
+  it("lo recaudado por mandato se sugiere como renta de capital y se preguntan costos", () => {
+    expect(r.entrada.capital?.ingresosBrutos).toBe(2_500_000);
+    expect(r.preguntas.map((p) => p.id)).toContain("costos:capital");
+    const r2 = construirEntrada(2025, [exo], { costos: { capital: 1_000_000 } });
+    expect(r2.entrada.capital?.costosGastos).toBe(1_000_000);
+  });
+  it("el avalúo catastral de la exógena pide el costo fiscal y se sustituye con la respuesta", () => {
+    expect(r.preguntas.some((p) => p.id.startsWith("inmueble:"))).toBe(true);
+    expect(r.entrada.patrimonio?.activos).toContainEqual(expect.objectContaining({ tipo: "inmueble", valorFiscal: 50_000_000 }));
+    const r2 = construirEntrada(2025, [exo], { activos: [{ tipo: "inmueble", descripcion: "Casa", costoFiscal: 150_000_000, avaluoCatastral: 50_000_000 }] });
+    expect(r2.entrada.patrimonio?.activos?.filter((a) => a.tipo === "inmueble")).toHaveLength(1);
+    expect(r2.preguntas.some((p) => p.id.startsWith("inmueble:"))).toBe(false);
+  });
+});
