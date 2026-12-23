@@ -1,0 +1,136 @@
+// Modelo de datos de MiDeclaración (plan §4).
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Usuario {
+  id                     String          @id @default(uuid())
+  email                  String          @unique
+  nombre                 String?
+  tipoDocumento          String          @default("CC")
+  numeroDocumento        String?         @unique
+  passwordHash           String?         // scrypt (sal:hash)
+  mfaHabilitado          Boolean         @default(false)
+  autorizacionDatosEn    DateTime?       // Ley 1581 de 2012: fecha de la autorización de tratamiento
+  autorizacionDatosVersion String?
+  creadoEn               DateTime        @default(now())
+  actualizadoEn          DateTime        @updatedAt
+  casos                  Caso[]
+  auditoria              EventoAuditoria[]
+}
+
+enum EstadoCaso {
+  PERFILAMIENTO
+  CARGA_DOCUMENTOS
+  REVISION
+  LIQUIDADO
+  PRESENTADO
+  BLOQUEADO
+}
+
+/// Un caso = una declaración de un usuario para un año gravable.
+model Caso {
+  id               String         @id @default(uuid())
+  usuarioId        String
+  usuario          Usuario        @relation(fields: [usuarioId], references: [id], onDelete: Cascade)
+  anioGravable     Int
+  estado           EstadoCaso     @default(PERFILAMIENTO)
+  perfil           Json           // respuestas del perfilamiento (residencia, tipos de ingreso, etc.)
+  bloqueos         Json?          // perfiles fuera de alcance detectados
+  creadoEn         DateTime       @default(now())
+  actualizadoEn    DateTime       @updatedAt
+  documentos       Documento[]
+  respuestas       Respuesta[]
+  liquidaciones    Liquidacion[]
+
+  @@unique([usuarioId, anioGravable])
+}
+
+enum EstadoDocumento {
+  CARGADO
+  CLASIFICADO
+  EXTRAIDO
+  CONFIRMADO
+  ERROR
+}
+
+model Documento {
+  id               String          @id @default(uuid())
+  casoId           String
+  caso             Caso            @relation(fields: [casoId], references: [id], onDelete: Cascade)
+  nombreArchivo    String
+  mimeType         String
+  tamanoBytes      Int
+  sha256           String
+  rutaAlmacenamiento String        // clave en el almacenamiento S3 compatible (cifrado)
+  tipo             String?         // p. ej. CERTIFICADO_220, CERTIFICADO_BANCARIO, EXOGENA
+  confianzaTipo    Float?
+  estado           EstadoDocumento @default(CARGADO)
+  error            String?
+  passwordRequerida Boolean        @default(false)
+  extraccion       Json?           // ExtraccionDocumento[] (un ZIP puede producir varias)
+  creadoEn         DateTime        @default(now())
+  campos           CampoExtraido[]
+
+  @@unique([casoId, sha256])
+}
+
+model CampoExtraido {
+  id               String    @id @default(uuid())
+  documentoId      String
+  documento        Documento @relation(fields: [documentoId], references: [id], onDelete: Cascade)
+  clave            String    // p. ej. ingresosBrutos, retencionFuente, saldo31Dic
+  valor            Json
+  confianza        Float
+  pagina           Int?
+  zona             Json?     // caja delimitadora del origen en el documento
+  confirmadoEn     DateTime?
+  valorConfirmado  Json?     // valor corregido por el usuario
+
+  @@index([documentoId])
+}
+
+model Respuesta {
+  id         String   @id @default(uuid())
+  casoId     String
+  caso       Caso     @relation(fields: [casoId], references: [id], onDelete: Cascade)
+  pregunta   String
+  valor      Json
+  creadoEn   DateTime @default(now())
+
+  @@unique([casoId, pregunta])
+}
+
+/// Cada ejecución del motor queda versionada con su entrada, resultado y traza.
+model Liquidacion {
+  id               String   @id @default(uuid())
+  casoId           String
+  caso             Caso     @relation(fields: [casoId], references: [id], onDelete: Cascade)
+  versionMotor     String
+  entrada          Json
+  resultado        Json
+  totalSaldoAPagar BigInt
+  totalSaldoAFavor BigInt
+  creadoEn         DateTime @default(now())
+
+  @@index([casoId, creadoEn])
+}
+
+model EventoAuditoria {
+  id         String   @id @default(uuid())
+  usuarioId  String?
+  usuario    Usuario? @relation(fields: [usuarioId], references: [id], onDelete: SetNull)
+  accion     String
+  entidad    String
+  entidadId  String?
+  detalle    Json?
+  ip         String?
+  creadoEn   DateTime @default(now())
+
+  @@index([usuarioId, creadoEn])
+}

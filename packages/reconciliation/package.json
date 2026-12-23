@@ -1,0 +1,13 @@
+{
+  "name": "@mideclaracion/reconciliation",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": { ".": "./src/index.ts" },
+  "scripts": { "test": "vitest run", "typecheck": "tsc -p tsconfig.json" },
+  "dependencies": {
+    "@mideclaracion/shared": "workspace:*",
+    "@mideclaracion/doc-schemas": "workspace:*",
+    "@mideclaracion/tax-engine": "workspace:*"
+  }
+}

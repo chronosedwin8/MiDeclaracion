@@ -1,0 +1,23 @@
+{
+  "name": "@mideclaracion/doc-extraction",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@mideclaracion/shared": "workspace:*",
+    "@mideclaracion/doc-schemas": "workspace:*",
+    "@mideclaracion/exogena-parser": "workspace:*",
+    "pdfjs-dist": "^4.10.38",
+    "jszip": "^3.10.1"
+  },
+  "devDependencies": {
+    "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
+  }
+}

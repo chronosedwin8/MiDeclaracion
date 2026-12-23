@@ -1,0 +1,17 @@
+{
+  "name": "@mideclaracion/db",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": { ".": "./src/index.ts" },
+  "scripts": {
+    "generate": "dotenv -e ../../.env -- prisma generate",
+    "migrate": "dotenv -e ../../.env -- prisma migrate dev",
+    "migrate:deploy": "dotenv -e ../../.env -- prisma migrate deploy",
+    "migrate:test": "dotenv -e ../../.env.test -- prisma migrate deploy",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "prisma": { "schema": "prisma/schema.prisma" },
+  "dependencies": { "@prisma/client": "^6.19.0" },
+  "devDependencies": { "prisma": "^6.19.0", "dotenv-cli": "^8.0.0" }
+}
