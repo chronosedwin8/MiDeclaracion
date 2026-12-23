@@ -40,6 +40,7 @@ export default function Casos() {
       <section className="tarjeta">
         <h1>Mis declaraciones</h1>
         {casos.length === 0 && <p className="nota">Aún no tienes declaraciones.</p>}
+        <p className="nota">Las declaraciones de años anteriores van en tu <Link href="/historico">histórico</Link>: la del año anterior se usa automáticamente al liquidar.</p>
         <table>
           <tbody>
             {casos.map((c) => (

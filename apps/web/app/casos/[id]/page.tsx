@@ -1,4 +1,5 @@
 "use client";
+import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, descargar, pesos, sesion } from "../../../lib/api";
@@ -117,7 +118,7 @@ export default function CasoPage() {
       {paso === "documentos" && (
         <section className="tarjeta">
           <h2>Sube tus documentos</h2>
-          <p className="nota">Empieza por el reporte de información exógena (Excel descargado de MUISCA → "Consultar información reportada por terceros") y tu declaración del año anterior. Luego certificados de ingresos (220), bancos, crédito de vivienda, cesantías, pensiones voluntarias, etc. Puedes subir PDF, Excel o ZIP.</p>
+          <p className="nota">Empieza por el reporte de información exógena (Excel descargado de MUISCA → "Consultar información reportada por terceros") y tu declaración del año anterior (si ya está en tu <Link href="/historico">histórico</Link> se toma de allí automáticamente). Luego certificados de ingresos (220), bancos, crédito de vivienda, cesantías, pensiones voluntarias, etc. Puedes subir PDF, Excel o ZIP.</p>
           <div className="zona-carga" onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); subir(e.dataTransfer.files); }}>
             Arrastra aquí tus archivos o <input ref={archivo} type="file" multiple accept=".pdf,.xlsx,.xls,.zip" style={{ width: "auto" }} onChange={(e) => subir(e.target.files)} />
           </div>

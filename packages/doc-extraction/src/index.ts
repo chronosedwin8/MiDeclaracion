@@ -12,6 +12,8 @@ import { base } from "./extractores/comun.js";
 export { leerPdf, PdfProtegidoError } from "./pdf.js";
 export { clasificarPdf } from "./clasificador.js";
 export { aPesos } from "./numeros.js";
+export { extraccionDesdeHistorico, type ValoresDeclaracion } from "./extractores/f210.js";
+export { resumirDeclaracion210, type ResumenDeclaracion, type FormatoDeclaracion } from "./resumen210.js";
 export { PLANTILLA_210, PLANTILLA_220, aplicarPlantilla } from "./plantillas.js";
 
 export interface OpcionesExtraccion {

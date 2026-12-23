@@ -8,6 +8,7 @@ import { borrador210Pdf, guiaMuiscaMarkdown, papelesTrabajoXlsx, type MetaDeclar
 import { Almacenamiento } from "./almacenamiento.js";
 import { Auditoria } from "./auditoria.js";
 import { Procesamiento } from "./procesamiento.js";
+import { HistoricoService } from "./historico.service.js";
 
 export const VERSION_MOTOR = "0.1.0";
 const CLAVE_RESPUESTAS = "respuestas";
@@ -23,6 +24,7 @@ export class CasosService {
     @Inject(Almacenamiento) private readonly almacen: Almacenamiento,
     @Inject(Procesamiento) private readonly procesamiento: Procesamiento,
     @Inject(Auditoria) private readonly auditoria: Auditoria,
+    @Inject(HistoricoService) private readonly historico: HistoricoService,
   ) {}
 
   private async caso(usuarioId: string, casoId: string) {
@@ -116,10 +118,16 @@ export class CasosService {
     const caso = await this.caso(usuarioId, casoId);
     await this.procesamiento.esperar();
     const docs = await db().documento.findMany({ where: { casoId } });
-    const extracciones = docs.flatMap((d) => (d.extraccion ?? []) as unknown as ExtraccionDocumento[]);
+    const delCaso = docs.flatMap((d) => (d.extraccion ?? []) as unknown as ExtraccionDocumento[]);
     const enProceso = docs.filter((d) => d.estado === "CARGADO").length;
+    // Las declaraciones anteriores cargadas en el caso pasan al histórico; las que faltan se toman de él.
+    const previas = delCaso.filter((e) => e.tipo === "DECLARACION_210" && e.anioGravable && e.anioGravable < caso.anioGravable);
+    await this.historico.registrarDesdeDocumentos(usuarioId, previas);
+    const extracciones = [...delCaso, ...(await this.historico.paraConciliacion(usuarioId, caso.anioGravable, new Set(previas.map((e) => e.anioGravable!))))];
     const conciliacion = construirEntrada(caso.anioGravable, extracciones, await this.respuestas(casoId));
     const resultado = liquidar(conciliacion.entrada);
+    if (!resultado.bloqueos.length)
+      await this.historico.registrarCalculada(usuarioId, casoId, caso.anioGravable, resultado, Object.fromEntries(renglones210(resultado).map((r) => [r.numero, r.valor])));
     const { entrada, ...resto } = conciliacion;
     const guardado: ResultadoGuardado = { resultado, conciliacion: resto };
     const liq = await db().liquidacion.create({

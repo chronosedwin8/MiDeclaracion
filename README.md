@@ -13,11 +13,11 @@ El plan completo está en [docs/PLAN.md](docs/PLAN.md).
 | `packages/db` | ✅ Esquema Prisma y migraciones (PostgreSQL local) |
 | `packages/exogena-parser` | ✅ Lector del reporte de exógena de MUISCA (.xlsx/.xls) |
 | `packages/doc-schemas` | ✅ Esquemas zod de documentos y hechos extraídos |
-| `packages/doc-extraction` | ✅ Clasificación y extracción: 220, 210 (AG 2020+), exógena, crédito hipotecario, cesantías, certificados bancarios (Bancolombia, Davivienda con página girada), retenciones, avalúo de vehículo, RUT; ZIP y PDF con contraseña |
+| `packages/doc-extraction` | ✅ Clasificación y extracción: 220, 210 (todas las versiones desde AG 2018), exógena, crédito hipotecario, cesantías, certificados bancarios (Bancolombia, Nequi, Davivienda con página girada), retenciones, avalúo de vehículo, RUT; ZIP y PDF con contraseña |
 | `packages/reconciliation` | ✅ Conciliación documentos ↔ exógena ↔ respuestas: procedencia de cada valor, duplicados, diferencias, preguntas pendientes |
 | `packages/pdf-render` | ✅ Borrador 210 en PDF, guía MUISCA y papeles de trabajo en Excel |
-| `apps/api` | ✅ NestJS: registro/ingreso, casos, carga cifrada (AES-256-GCM), procesamiento en proceso, respuestas, liquidación, descargas, borrado de datos, auditoría |
-| `apps/web` | ✅ Next.js: ¿Debo declarar?, ingreso, asistente (documentos → preguntas → resultado) y descargas |
+| `apps/api` | ✅ NestJS: registro/ingreso, casos, carga cifrada (AES-256-GCM), procesamiento en proceso, respuestas, liquidación, descargas, **histórico de declaraciones**, borrado de datos, auditoría |
+| `apps/web` | ✅ Next.js: ¿Debo declarar?, ingreso, asistente (documentos → preguntas → resultado), descargas e histórico |
 | Pendiente | Extracción con IA para escaneados (gancho `extractorIa` listo), MFA, Playwright, formulario oficial AG 2026 cuando la DIAN lo prescriba |
 
 ## Requisitos
@@ -43,9 +43,13 @@ pnpm --filter @mideclaracion/api dev   # API en http://localhost:4000/api
 pnpm --filter @mideclaracion/web dev   # Web en http://localhost:3000 (redirige /api a la API)
 ```
 
+## Histórico de declaraciones
+
+Cada usuario guarda sus declaraciones en `/historico`: las **presentadas** (PDF del 210 de MUISCA, varias a la vez o en ZIP, o digitando sus valores) y las **calculadas** por MiDeclaración (se guardan solas al liquidar). Al liquidar un año se toma automáticamente la declaración del año anterior (la presentada; si no hay, la calculada) para el anticipo y el saldo a favor anteriores, el impuesto neto (anticipo y beneficio de auditoría) y el patrimonio líquido (comparación patrimonial). El número de años declarados define el porcentaje del anticipo (art. 807 ET). Al subir la presentada de un año ya calculado se muestran las diferencias.
+
 ## Pruebas con declaraciones reales
 
-El flujo completo (extracción → conciliación → motor) se contrastó con tres declaraciones reales presentadas (AG 2023, 2024 y 2025) de forma **solo local**; ningún dato real está en el repositorio. En AG 2025 coinciden todos los renglones de depuración, impuesto, retenciones y saldo a favor (diferencias de ±1.000 por redondeo). Las demás diferencias corresponden a partidas que reporta la exógena y que las declaraciones presentadas omitieron (cuentas por cobrar, saldos bancarios, rendimientos financieros, algunas deudas).
+El flujo completo (extracción → conciliación → motor) se contrastó con tres declaraciones reales presentadas (AG 2023, 2024 y 2025) de forma **solo local**; ningún dato real está en el repositorio. En AG 2025 coinciden todos los renglones de depuración, impuesto, retenciones y saldo a favor (diferencias de ±1.000 por redondeo). Las demás diferencias corresponden a partidas que reporta la exógena y que las declaraciones presentadas omitieron (cuentas por cobrar, saldos bancarios, rendimientos financieros, algunas deudas). El histórico reconoce las ocho declaraciones reales (AG 2018 a 2025, tres versiones del formulario) y la cadena de saldos a favor cuadra año a año.
 
 ## Principios del motor tributario
 

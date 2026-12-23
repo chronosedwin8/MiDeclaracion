@@ -89,7 +89,8 @@ export function construirEntrada(anioGravable: number, extracciones: ExtraccionD
   const redondear = respuestas.redondearPorFuente !== false;
   const excluir = new Set(respuestas.excluir ?? []);
   const vistos = new Set<string>();
-  let declaracionesPreviasDetectadas = 0;
+  const aniosDeclarados = new Set<number>();
+  let usada210Anterior = false;
 
   const aFuente = (ex: ExtraccionDocumento, h: Hecho, origen: Origen): Fuente => ({
     clave: claveDe(h.categoria, h.entidad.nit),
@@ -112,8 +113,14 @@ export function construirEntrada(anioGravable: number, extracciones: ExtraccionD
       else if (/escaneado/i.test(a)) preguntas.push({ id: `scan:${ex.nombreArchivo}`, tipo: "documento", texto: `"${ex.nombreArchivo}" es una imagen sin texto. Sube el PDF original o ingresa sus valores.` });
     }
     if (ex.tipo === "DECLARACION_210") {
-      if (ex.anioGravable && ex.anioGravable < anioGravable) declaracionesPreviasDetectadas++;
+      if (ex.anioGravable && ex.anioGravable < anioGravable) aniosDeclarados.add(ex.anioGravable);
       if (ex.anioGravable !== anioGravable - 1) continue; // solo la del año anterior aporta datos
+      if (usada210Anterior) {
+        // Una sola declaración del año anterior aporta datos: la primera (los documentos del caso van antes que el histórico).
+        alertas.push({ codigo: "DUPLICADO", severidad: "info", mensaje: `"${ex.nombreArchivo}": ya se usa otra declaración del año ${ex.anioGravable}.` });
+        continue;
+      }
+      usada210Anterior = true;
     } else if (ex.hechos.length === 0) continue;
     else if (ex.anioGravable && ex.anioGravable !== anioGravable) {
       alertas.push({ codigo: "OTRO_ANIO", severidad: "advertencia", mensaje: `"${ex.nombreArchivo}" corresponde al año ${ex.anioGravable}, no al ${anioGravable}; no se usa.` });
@@ -128,6 +135,14 @@ export function construirEntrada(anioGravable: number, extracciones: ExtraccionD
     const origen: Origen = ex.tipo === "EXOGENA" ? "exogena" : "documento";
     for (const h of ex.hechos) candidatas.push(aFuente(ex, h, origen));
   }
+
+  // 2a. El certificado de Bancolombia ya incluye el saldo de Nequi: no se suma dos veces.
+  if (candidatas.some((c) => c.extra?.incluyeNequi))
+    for (const c of [...candidatas])
+      if (c.extra?.producto === "nequi" && c.categoria === "activo_cuenta") {
+        descartadas.push({ ...c, motivo: "Saldo incluido en el certificado de Bancolombia." });
+        candidatas.splice(candidatas.indexOf(c), 1);
+      }
 
   // 2. Ajustes propios de la exógena
   const cesantiasEmpleador = candidatas.some((c) => c.categoria === "cesantias" && c.extra?.origen !== "fondo");
@@ -255,7 +270,10 @@ export function construirEntrada(anioGravable: number, extracciones: ExtraccionD
     preguntas.push({ id: "saldo_favor", tipo: "confirmacion", texto: `Tu declaración anterior tuvo saldo a favor de ${fmt(saldoFavorAnterior)}. ¿Lo solicitaste en devolución o compensación? Si no, se imputa en esta declaración.` });
   if (!hay("impuesto_neto_anterior") && respuestas.valores?.impuesto_neto_anterior === undefined)
     preguntas.push({ id: "declaracion_anterior", tipo: "documento", texto: "Sube la declaración de renta del año anterior (anticipo, saldo a favor e impuesto neto)." });
-  if (respuestas.perfil?.declaracionesPrevias === undefined)
+  const declaracionesPreviasDetectadas = aniosDeclarados.size;
+  if (respuestas.perfil?.declaracionesPrevias === undefined && declaracionesPreviasDetectadas > 0)
+    alertas.push({ codigo: "DECLARACIONES_PREVIAS", severidad: "info", mensaje: `Se toman ${declaracionesPreviasDetectadas} declaraciones previas (años ${[...aniosDeclarados].sort().join(", ")}) para el porcentaje del anticipo. Corrígelo si presentaste otras.` });
+  if (respuestas.perfil?.declaracionesPrevias === undefined && declaracionesPreviasDetectadas === 0)
     preguntas.push({ id: "declaraciones_previas", tipo: "valor", texto: "¿Cuántas declaraciones de renta has presentado antes de esta? Define el porcentaje del anticipo (art. 807 ET).", valorSugerido: declaracionesPreviasDetectadas });
 
   // 8. Retenciones

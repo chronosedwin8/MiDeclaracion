@@ -10,6 +10,7 @@ import { AuthGuard, emitirToken, hashPassword, UsuarioId, verificarPassword } fr
 import { Auditoria } from "./auditoria.js";
 import { CasosService } from "./casos.service.js";
 import { Almacenamiento } from "./almacenamiento.js";
+import { CAMPOS_VALORES, HistoricoService } from "./historico.service.js";
 
 const VERSION_AUTORIZACION = "2027-01";
 
@@ -67,7 +68,8 @@ export class AuthController {
   @HttpCode(204)
   async eliminarCuenta(@UsuarioId() usuarioId: string) {
     const docs = await db().documento.findMany({ where: { caso: { usuarioId } }, select: { rutaAlmacenamiento: true } });
-    for (const d of docs) await this.almacen.borrar(d.rutaAlmacenamiento);
+    const historico = await db().declaracionHistorica.findMany({ where: { usuarioId, rutaAlmacenamiento: { not: null } }, select: { rutaAlmacenamiento: true } });
+    for (const d of [...docs, ...historico]) if (d.rutaAlmacenamiento) await this.almacen.borrar(d.rutaAlmacenamiento);
     await db().usuario.delete({ where: { id: usuarioId } });
     await this.auditoria.registrar(null, "eliminar_cuenta", "usuario", usuarioId);
   }
@@ -179,5 +181,57 @@ export class CasosController {
     res.setHeader("Content-Type", mime);
     res.setHeader("Content-Disposition", `attachment; filename="${tipo}"`);
     res.send(typeof datos === "string" ? datos : Buffer.from(datos));
+  }
+}
+
+const AnioHistorico = z.coerce.number().int().min(2015).max(2100);
+const ValoresEsquema = z.object(Object.fromEntries(CAMPOS_VALORES.map((c) => [c, z.number().int().min(0).optional()])) as Record<(typeof CAMPOS_VALORES)[number], z.ZodOptional<z.ZodNumber>>).strict();
+const CargaHistorico = z.object({ anioGravable: AnioHistorico.optional(), password: z.string().min(1).max(100).optional() });
+const ManualHistorico = z.object({ anioGravable: AnioHistorico, valores: ValoresEsquema, numeroFormulario: z.string().regex(/^\d{6,20}$/).optional() });
+const EdicionHistorico = z.object({ anioGravable: AnioHistorico.optional(), valores: ValoresEsquema.optional() });
+
+/** Histórico de declaraciones: la del año anterior se usa automáticamente al liquidar el siguiente. */
+@Controller("historico")
+@UseGuards(AuthGuard)
+export class HistoricoController {
+  constructor(@Inject(HistoricoService) private readonly historico: HistoricoService) {}
+
+  @Get()
+  listar(@UsuarioId() u: string) {
+    return this.historico.listar(u);
+  }
+
+  @Post()
+  @UseInterceptors(FileInterceptor("archivo", { limits: { fileSize: 32 * 1024 * 1024 } }))
+  subir(@UsuarioId() u: string, @Body() body: unknown, @UploadedFile() archivo?: { originalname: string; mimetype: string; buffer: Buffer; size: number }) {
+    if (!archivo) throw new BadRequestException("Adjunta un archivo en el campo 'archivo'.");
+    const originalname = Buffer.from(archivo.originalname, "latin1").toString("utf8");
+    const limpio = Object.fromEntries(Object.entries((body ?? {}) as Record<string, unknown>).filter(([, v]) => v !== ""));
+    return this.historico.subir(u, { ...archivo, originalname }, validar(CargaHistorico, limpio));
+  }
+
+  @Post("manual")
+  crearManual(@UsuarioId() u: string, @Body() body: unknown) {
+    const d = validar(ManualHistorico, body);
+    return this.historico.crearManual(u, d.anioGravable, d.valores, d.numeroFormulario);
+  }
+
+  @Put(":id")
+  actualizar(@UsuarioId() u: string, @Param("id", ParseUUIDPipe) id: string, @Body() body: unknown) {
+    return this.historico.actualizar(u, id, validar(EdicionHistorico, body));
+  }
+
+  @Delete(":id")
+  @HttpCode(204)
+  eliminar(@UsuarioId() u: string, @Param("id", ParseUUIDPipe) id: string) {
+    return this.historico.eliminar(u, id);
+  }
+
+  @Get(":id/archivo")
+  async archivo(@UsuarioId() u: string, @Param("id", ParseUUIDPipe) id: string, @Res() res: Response) {
+    const { datos, mime, nombre } = await this.historico.archivo(u, id);
+    res.setHeader("Content-Type", mime);
+    res.setHeader("Content-Disposition", `attachment; filename*=UTF-8''${encodeURIComponent(nombre)}`);
+    res.send(Buffer.from(datos));
   }
 }

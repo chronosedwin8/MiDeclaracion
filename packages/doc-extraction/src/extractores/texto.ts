@@ -51,9 +51,25 @@ export function extraerBancario(pdf: PdfLeido, nombreArchivo: string, conf: numb
   const entidad = entidadPorTexto(t);
   const lineas = t.split("\n");
 
-  if (/Bancolombia/i.test(t)) {
+  if (/Dep[oó]sito\s+de\s+bajo\s+monto:\s+\*+\d+/i.test(t) && !/Saldo\s+Cuenta\s+Ahorros/i.test(t)) {
+    // Certificado de Nequi (depósito de bajo monto de Bancolombia). Su saldo ya viene incluido en el certificado de Bancolombia.
+    const nequi = { producto: "nequi" };
+    const saldo = montoTras(t, /Saldo\s+Dep[oó]sito\s+de\s+bajo\s+monto/i);
+    if (saldo) ex.hechos.push(hecho("activo_cuenta", saldo, "Saldo depósito de bajo monto Nequi a 31-dic", entidad, 0.9, "nequi:saldo", nequi));
+    const intereses = montoTras(t, /Intereses\s+pagados/i);
+    if (intereses) ex.hechos.push(hecho("ingreso_capital", intereses, "Rendimientos Nequi", entidad, 0.85, "nequi:intereses", nequi));
+    const incr = montoTras(t, /Ingreso\s+no\s+constitutivo\s+de\s+Renta[^$\n]*/i);
+    if (incr) ex.hechos.push(hecho("componente_inflacionario", incr, "Componente inflacionario Nequi", entidad, 0.85, "nequi:incr", nequi));
+    const gmf = t.match(/Bajo\s+Monto\)\s+\$\s*([\d.,]+)\s+\$\s*([\d.,]+)/i);
+    const vrGmf = gmf ? aPesos(gmf[2]!) : null;
+    if (vrGmf) ex.hechos.push(hecho("gmf", vrGmf, "GMF (4x1000) Nequi", entidad, 0.85, "nequi:gmf", nequi));
+    const prestamo = t.match(/Saldo\s+de\s+pr[eé]stamo\s+moneda\s+\$\s*([\d.,]+)\s+\$\s*([\d.,]+)\s+\$\s*([\d.,]+)/i);
+    const deuda = prestamo ? [1, 2, 3].reduce((a, k) => a + (aPesos(prestamo[k]!) ?? 0), 0) : 0;
+    if (deuda) ex.hechos.push(hecho("deuda", deuda, "Saldo de préstamo Nequi a 31-dic", entidad, 0.85, "nequi:prestamo", nequi));
+  } else if (/Bancolombia/i.test(t)) {
+    const incluyeNequi = /Incluye\s+informaci[oó]n\s+de\s+cuentas\s+Nequi/i.test(t) ? { incluyeNequi: true } : undefined;
     const ahorros = montoTras(t, /Saldo\s+Cuenta\s+Ahorros[^$\n]*/i);
-    if (ahorros != null) ex.hechos.push(hecho("activo_cuenta", ahorros, "Saldo cuentas de ahorro / depósito de bajo monto a 31-dic", entidad, 0.9, "bancolombia:ahorros"));
+    if (ahorros != null) ex.hechos.push(hecho("activo_cuenta", ahorros, "Saldo cuentas de ahorro / depósito de bajo monto a 31-dic", entidad, 0.9, "bancolombia:ahorros", incluyeNequi));
     const corriente = montoTras(t, /Saldo\s+Cuenta\s+Corriente[^$\n]*/i);
     if (corriente != null) ex.hechos.push(hecho("activo_cuenta", corriente, "Saldo cuenta corriente a 31-dic", entidad, 0.9, "bancolombia:corriente"));
     const cartera = lineas.find((l) => /Saldo\s+Cartera\s+Moneda\s+Nacional/i.test(l));

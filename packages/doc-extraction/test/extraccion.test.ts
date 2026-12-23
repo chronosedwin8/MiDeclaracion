@@ -88,6 +88,17 @@ describe("Certificados por texto", () => {
     expect(valor(ex, "deuda")).toEqual([10_250_000]);
     expect(valor(ex, "componente_inflacionario")).toEqual([1_500]);
   });
+  it("Nequi (depósito de bajo monto)", () => {
+    const t = "Retención en la fuente para el año gravable 2026\nDepósito de bajo monto:  *****1234\nBancolombia S.A  890.903.938  8\nGravamen a los movimientos financieros\n(Cuenta de Ahorros / Depósito de Bajo Monto)  $500,000.00  $2,000.00\nIntereses pagados  $120.50\nIngreso no constitutivo de Renta ni Ganancia Ocasional  $61.30\nSaldo Depósito de bajo monto  $45,830.27\nSaldo de préstamo moneda  $0.00  $0.00  $0.00";
+    const ex = extraerBancario(pdfTexto(t), "nequi.pdf", 1);
+    expect(ex.anioGravable).toBe(2026);
+    expect(valor(ex, "activo_cuenta")).toEqual([45_830]);
+    expect(valor(ex, "gmf")).toEqual([2_000]);
+    expect(valor(ex, "ingreso_capital")).toEqual([121]);
+    expect(valor(ex, "deuda")).toEqual([]);
+    expect(ex.hechos[0]!.extra).toEqual({ producto: "nequi" });
+    expect(clasificarPdf(pdfTexto(t), "x.pdf").tipo).toBe("CERTIFICADO_BANCARIO");
+  });
   it("retención en pares base / retenido", () => {
     const t = "Año gravable 2026\nBBVA\nDIVIDENDOS Y PARTICIPACIONES (ART. 390 E.T) RENDIMIENTOS FINANCIEROS AHORROS (ART. 395 E.T)\nBase sometida 0.00 Base sometida 120,000.00\nValor retenido 0.00 Valor retenido 8,400.00\nHONORARIOS (ART. 392 E.T Y LEY 1450 DE 2011) COMISIONES (ART. 392 E.T Y LEY 1450 DE 2011)\nBase sometida 2,000,000.00 Base sometida 0.00\nValor retenido 220,000.00 Valor retenido 0.00";
     const ex = extraerRetencion(pdfTexto(t), "r.pdf", 1);

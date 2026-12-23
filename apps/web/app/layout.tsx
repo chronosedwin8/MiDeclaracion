@@ -13,7 +13,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
       <body>
         <header className="barra">
           <Link href="/" className="marca">MiDeclaración</Link>
-          <nav><Link href="/casos">Mis declaraciones</Link></nav>
+          <nav><Link href="/casos">Mis declaraciones</Link>{" · "}<Link href="/historico">Histórico</Link></nav>
         </header>
         <main>{children}</main>
         <footer style={{ maxWidth: 980, margin: "0 auto", padding: "0 24px 24px" }} className="nota">

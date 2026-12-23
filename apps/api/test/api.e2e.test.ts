@@ -97,6 +97,30 @@ describe("API", () => {
     expect(xlsx.status).toBe(200);
   });
 
+  it("histórico: la declaración del año anterior alimenta la liquidación", async () => {
+    const auth = { Authorization: `Bearer ${token}` };
+    const manual = await http.post("/api/historico/manual").set(auth).send({ anioGravable: 2025, valores: { totalSaldoFavor: 600_000, patrimonioLiquido: 50_000_000 } });
+    expect(manual.status).toBe(201);
+    expect((await http.post("/api/historico/manual").set(auth).send({ anioGravable: 2025, valores: {} })).status).toBe(409);
+    expect((await http.post("/api/historico").set(auth).attach("archivo", exogena(), "exogena.xlsx")).status).toBe(400);
+
+    const lista = await http.get("/api/historico").set(auth);
+    const porAnio = Object.fromEntries(lista.body.map((d: { anioGravable: number; origen: string }) => [`${d.anioGravable}-${d.origen}`, d]));
+    expect(porAnio["2025-PRESENTADA"]).toBeDefined();
+    expect(porAnio["2026-CALCULADA"].valores.retenciones).toBe(2_500_000); // la liquidación anterior quedó guardada
+
+    const liq = await http.post(`/api/casos/${casoId}/liquidar`).set(auth);
+    expect(liq.body.liquidacion.saldoAFavorAnterior).toBe(600_000);
+
+    await http.put(`/api/historico/${manual.body.id}`).set(auth).send({ valores: { totalSaldoFavor: 700_000 } }).expect(200);
+    const liq2 = await http.post(`/api/casos/${casoId}/liquidar`).set(auth);
+    expect(liq2.body.liquidacion.saldoAFavorAnterior).toBe(700_000);
+
+    await http.delete(`/api/historico/${manual.body.id}`).set(auth).expect(204);
+    const liq3 = await http.post(`/api/casos/${casoId}/liquidar`).set(auth);
+    expect(liq3.body.liquidacion.saldoAFavorAnterior).toBe(0);
+  });
+
   it("otro usuario no puede ver el caso", async () => {
     const sufijo = (Date.now() + 1).toString().slice(-8);
     const otro = await http.post("/api/auth/registro").send({ email: `otro${sufijo}@ejemplo.co`, password: "otra-clave-larga", nombre: "Otro", numeroDocumento: `8${sufijo}`, aceptaTratamientoDatos: true });

@@ -21,6 +21,7 @@ model Usuario {
   creadoEn               DateTime        @default(now())
   actualizadoEn          DateTime        @updatedAt
   casos                  Caso[]
+  historico              DeclaracionHistorica[]
   auditoria              EventoAuditoria[]
 }
 
@@ -47,6 +48,7 @@ model Caso {
   documentos       Documento[]
   respuestas       Respuesta[]
   liquidaciones    Liquidacion[]
+  historico        DeclaracionHistorica[]
 
   @@unique([usuarioId, anioGravable])
 }
@@ -119,6 +121,38 @@ model Liquidacion {
   creadoEn         DateTime @default(now())
 
   @@index([casoId, creadoEn])
+}
+
+enum OrigenDeclaracion {
+  PRESENTADA   // 210 presentado ante la DIAN, cargado por el usuario
+  CALCULADA    // borrador calculado por MiDeclaración (se usa si no hay presentada)
+}
+
+/// Histórico de declaraciones del usuario: la del año anterior alimenta la siguiente
+/// (anticipo, saldo a favor, impuesto neto, patrimonio) y el conteo define el % del anticipo.
+model DeclaracionHistorica {
+  id                 String            @id @default(uuid())
+  usuarioId          String
+  usuario            Usuario           @relation(fields: [usuarioId], references: [id], onDelete: Cascade)
+  anioGravable       Int
+  origen             OrigenDeclaracion
+  casoId             String?
+  caso               Caso?             @relation(fields: [casoId], references: [id], onDelete: SetNull)
+  numeroFormulario   String?
+  formato            String?           // versión del formulario: 2023+, 2020-2022, 2018-2019
+  fechaPresentacion  String?           // AAAA-MM-DD
+  valores            Json              // patrimonio, impuesto neto, anticipo, retenciones, saldos…
+  renglones          Json?             // renglón → valor, cuando se conocen todos
+  anioConfirmado     Boolean           @default(true)
+  nombreArchivo      String?
+  mimeType           String?
+  sha256             String?
+  rutaAlmacenamiento String?           // archivo original cifrado
+  creadoEn           DateTime          @default(now())
+  actualizadoEn      DateTime          @updatedAt
+
+  @@unique([usuarioId, anioGravable, origen])
+  @@index([usuarioId])
 }
 
 model EventoAuditoria {
